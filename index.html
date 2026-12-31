@@ -114,6 +114,48 @@
       transition:opacity .25s;
     }
     #scopeVignette.on { opacity:1; }
+    #nvgOverlay {
+      position:absolute;
+      inset:0;
+      opacity:0;
+      pointer-events:none;
+      background:
+        linear-gradient(rgba(0,255,65,.22),rgba(0,255,65,.22)),
+        repeating-linear-gradient(to bottom,rgba(0,20,8,.12) 0,rgba(0,20,8,.12) 1px,transparent 1px,transparent 4px);
+      box-shadow:inset 0 0 120px 55px #000;
+      border-radius:50%;
+      transition:opacity .18s ease;
+      z-index:7;
+    }
+    #nvgOverlay.on {
+      opacity:1;
+    }
+    #nvgBtn.nvg-active,
+    #touchNvgBtn.nvg-active {
+      color:#79ff9c;
+      border-color:#00ff41;
+      box-shadow:0 0 18px rgba(0,255,65,.38), inset 0 0 12px rgba(0,255,65,.16);
+    }
+    #nvgOverlay::after {
+      content:"";
+      position:absolute;
+      inset:0;
+      background:radial-gradient(circle,transparent 58%,rgba(0,12,4,.72) 76%,#000 100%);
+    }
+    #missionToggle {
+      min-width:min(360px,80vw);
+      min-height:52px;
+      margin:0 auto 14px;
+      background:rgba(8,13,19,.82);
+      color:#fff;
+      border:1px solid #536171;
+      font-size:clamp(14px,2.5vw,18px);
+    }
+    #missionToggle.night {
+      color:#79ff9c;
+      border-color:rgba(0,255,65,.72);
+      box-shadow:0 0 22px rgba(0,255,65,.18);
+    }
     #damageVignette {
       position:absolute; inset:0; opacity:0; pointer-events:none;
       background:radial-gradient(ellipse at center,transparent 30%,rgba(130,0,13,.25) 58%,rgba(255,15,50,.88) 100%);
@@ -187,10 +229,11 @@
       <div class="start-kicker">TACTICAL SURVIVAL</div>
       <h1 id="gameTitle">City Under Siege</h1>
       <p>Hold the streets. Fight escalating soldier waves, switch weapons, and survive in a fully 3D battlefield.</p>
+      <button id="missionToggle" aria-label="Toggle day and night missions" aria-pressed="false">MISSION: DAY</button>
       <button id="deployBtn">DEPLOY</button>
       <div class="controls-help">
         <span>WASD / Arrows — Move</span><span>Mouse / Drag — Look</span><span>Z / Right Click — Zoom</span>
-        <span>V — Camera</span><span>Q — Swap Gun</span><span>R — Reload</span>
+        <span>V — Camera</span><span>Q — Swap Gun</span><span>R — Reload</span><span>N — Night Vision</span>
       </div>
     </div>
   </section>
@@ -209,12 +252,14 @@
         <button id="zoomBtn" aria-label="Toggle tactical zoom">ZOOM</button>
         <button id="camBtn" aria-label="Switch camera view">CAM: 3P</button>
         <button id="swapBtn" aria-label="Swap assault rifle and high damage rifle">SWAP GUN</button>
+        <button id="nvgBtn" aria-label="Toggle night vision goggles" aria-pressed="false">NVG</button>
         <button id="settingsBtn" aria-label="Open settings">⚙</button>
       </div>
     </div>
     <div id="crosshair" aria-hidden="true"><i></i></div>
     <div id="hitMarker" aria-hidden="true">×</div>
     <div id="scopeVignette"></div>
+    <div id="nvgOverlay" aria-hidden="true"></div>
     <div id="damageVignette"></div>
     <div id="waveBanner">WAVE 1</div>
     <div id="pauseNotice">PAUSED</div>
@@ -229,6 +274,7 @@
       <button id="touchZoomBtn" aria-label="Toggle tactical zoom">ZOOM</button>
       <button id="touchCamBtn" aria-label="Switch camera view">CAM</button>
       <button id="touchSwapBtn" aria-label="Swap gun">SWAP</button>
+      <button id="touchNvgBtn" aria-label="Toggle night vision goggles">NVG</button>
     </div>
   </main>
 
@@ -327,10 +373,11 @@
       console.error(error);
     });
 
-    let scene, camera, renderer, clock, player, cityRoot, jeepRoot;
+    let scene, camera, renderer, clock, player, cityRoot, jeepRoot, hemiLight, sunLight;
     let gunHolder, gunModel, gunType = 'assault';
     let mixerList = [], enemyList = [], bloodParticles = [], tracers = [];
     let active = false, paused = false, gameOver = false, started = false;
+    let missionMode = 'day', nvgOn = false;
     let yaw = 0, pitch = -0.05, zoomed = false, firstPerson = false;
     let health = 100, wave = 1, enemiesRemaining = 0, enemySpawnQueue = 0;
     let assaultAmmo = 30, assaultReserve = 120, rifleAmmo = 12, rifleReserve = 48;
@@ -363,18 +410,18 @@
       renderer.toneMappingExposure = 1.15;
       clock = new THREE.Clock();
 
-      const hemi = new THREE.HemisphereLight(0xddeeff, 0x26303b, 1.8);
-      scene.add(hemi);
-      const sun = new THREE.DirectionalLight(0xfff1cf, 2.5);
-      sun.position.set(-20, 35, 18);
-      sun.castShadow = true;
-      sun.shadow.mapSize.set(2048, 2048);
-      sun.shadow.camera.left = -45;
-      sun.shadow.camera.right = 45;
-      sun.shadow.camera.top = 45;
-      sun.shadow.camera.bottom = -45;
-      sun.shadow.camera.far = 120;
-      scene.add(sun);
+      hemiLight = new THREE.HemisphereLight(0xddeeff, 0x26303b, 1.8);
+      scene.add(hemiLight);
+      sunLight = new THREE.DirectionalLight(0xfff1cf, 2.5);
+      sunLight.position.set(-20, 35, 18);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.set(2048, 2048);
+      sunLight.shadow.camera.left = -45;
+      sunLight.shadow.camera.right = 45;
+      sunLight.shadow.camera.top = 45;
+      sunLight.shadow.camera.bottom = -45;
+      sunLight.shadow.camera.far = 120;
+      scene.add(sunLight);
 
       cityRoot = assets.city.scene;
       cityRoot.traverse(o => {
@@ -487,6 +534,9 @@
       $('touchCamBtn').addEventListener('click', toggleCamera);
       $('swapBtn').addEventListener('click', swapGun);
       $('touchSwapBtn').addEventListener('click', swapGun);
+      $('nvgBtn').addEventListener('click', toggleNVG);
+      $('touchNvgBtn').addEventListener('click', toggleNVG);
+      $('missionToggle').addEventListener('click', toggleMission);
       $('reloadBtn').addEventListener('click', reload);
       $('fireBtn').addEventListener('pointerdown', e => { e.preventDefault(); shooting = true; pointerShoot(); });
       $('fireBtn').addEventListener('pointerup', () => shooting = false);
@@ -514,12 +564,13 @@
 
     function bindInput() {
       addEventListener('keydown', e => {
-        if (['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyZ','KeyV','KeyQ','KeyR','Space'].includes(e.code)) e.preventDefault();
+        if (['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyZ','KeyV','KeyQ','KeyR','KeyN','Space'].includes(e.code)) e.preventDefault();
         keys.add(e.code);
         if (e.code === 'KeyZ') toggleZoom();
         if (e.code === 'KeyV') toggleCamera();
         if (e.code === 'KeyQ') swapGun();
         if (e.code === 'KeyR') reload();
+        if (e.code === 'KeyN' && !e.repeat) toggleNVG();
         if (e.code === 'Escape') closeSettings();
       });
       addEventListener('keyup', e => keys.delete(e.code));
@@ -667,6 +718,27 @@
       o.connect(g).connect(masterGain); o.start(); o.stop(audioCtx.currentTime+.04);
     }
 
+    function playNVGWhine() {
+      if (!audioCtx || muted) return;
+      const now = audioCtx.currentTime;
+      const oscillator = audioCtx.createOscillator();
+      const filter = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+      oscillator.type = 'sawtooth';
+      oscillator.frequency.setValueAtTime(180, now);
+      oscillator.frequency.exponentialRampToValueAtTime(1250, now + .38);
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(520, now);
+      filter.frequency.exponentialRampToValueAtTime(2100, now + .38);
+      filter.Q.value = 1.8;
+      gain.gain.setValueAtTime(.001, now);
+      gain.gain.exponentialRampToValueAtTime(.16, now + .07);
+      gain.gain.exponentialRampToValueAtTime(.001, now + .42);
+      oscillator.connect(filter).connect(gain).connect(masterGain);
+      oscillator.start(now);
+      oscillator.stop(now + .43);
+    }
+
     function toggleZoom() {
       if (!active || paused) return;
       zoomed = !zoomed;
@@ -681,6 +753,69 @@
       player.userData.model.visible = !firstPerson;
       gunHolder.visible = firstPerson;
       playZoomClick();
+    }
+
+    function toggleMission() {
+      missionMode = missionMode === 'day' ? 'night' : 'day';
+      const night = missionMode === 'night';
+      $('missionToggle').textContent = 'MISSION: ' + (night ? 'NIGHT' : 'DAY');
+      $('missionToggle').classList.toggle('night', night);
+      $('missionToggle').setAttribute('aria-pressed', String(night));
+      applyMissionLighting(wave % 2 === 0 || night);
+    }
+
+    function applyMissionLighting(night) {
+      if (!scene || !hemiLight || !sunLight) return;
+      if (night) {
+        scene.background.set(0x04070d);
+        scene.fog.color.set(0x04070d);
+        scene.fog.near = 18;
+        scene.fog.far = 95;
+        hemiLight.intensity = nvgOn ? 2.65 : .42;
+        sunLight.intensity = nvgOn ? .7 : .34;
+      } else {
+        scene.background.set(0x8d9aa5);
+        scene.fog.color.set(0x87939d);
+        scene.fog.near = 28;
+        scene.fog.far = 120;
+        hemiLight.intensity = nvgOn ? 2.65 : 1.8;
+        sunLight.intensity = nvgOn ? 1.15 : 2.5;
+      }
+    }
+
+    function toggleNVG() {
+      if (!active || paused) return;
+      nvgOn = !nvgOn;
+      $('nvgOverlay').classList.toggle('on', nvgOn);
+      $('nvgBtn').classList.toggle('nvg-active', nvgOn);
+      $('touchNvgBtn').classList.toggle('nvg-active', nvgOn);
+      $('nvgBtn').setAttribute('aria-pressed', String(nvgOn));
+      applyMissionLighting(wave % 2 === 0 || missionMode === 'night');
+      enemyList.forEach(enemy => setEnemyNVG(enemy.model, nvgOn));
+      if (nvgOn) playNVGWhine();
+    }
+
+    function setEnemyNVG(model, enabled) {
+      model.traverse(o => {
+        if (!o.isMesh || !o.material) return;
+        const materials = Array.isArray(o.material) ? o.material : [o.material];
+        materials.forEach(material => {
+          if (!material.emissive) return;
+          if (!Object.prototype.hasOwnProperty.call(material.userData, 'nvgEmissive')) {
+            material.userData.nvgEmissive = {
+              color: material.emissive.clone(),
+              intensity: material.emissiveIntensity
+            };
+          }
+          if (enabled) {
+            material.emissive.set(0x22ff55);
+            material.emissiveIntensity = .65;
+          } else {
+            material.emissive.copy(material.userData.nvgEmissive.color);
+            material.emissiveIntensity = material.userData.nvgEmissive.intensity;
+          }
+        });
+      });
     }
 
     function swapGun() {
@@ -777,6 +912,7 @@
       $('waveBanner').textContent = 'WAVE ' + number;
       $('waveBanner').classList.add('show');
       setTimeout(() => $('waveBanner').classList.remove('show'), 1600);
+      applyMissionLighting(number % 2 === 0 || missionMode === 'night');
       enemiesRemaining = 2 + number;
       enemySpawnQueue = enemiesRemaining;
       spawnEnemies();
@@ -792,6 +928,7 @@
         model.scale.multiplyScalar(.96);
         model.rotation.y = angle + Math.PI;
         positionOnGround(model, x, z);
+        setEnemyNVG(model, nvgOn);
         scene.add(model);
         enemyList.push({model,health:100,attackTimer:1+Math.random()*2,dead:false});
         enemySpawnQueue--;
