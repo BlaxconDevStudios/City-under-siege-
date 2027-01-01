@@ -242,7 +242,7 @@
     <div class="hud-top">
       <div class="status-panel">
         <div class="hud-chip">
-          <span class="hud-label">HEALTH</span><span id="healthValue" class="hud-value">100</span>
+          <span class="hud-label">HEALTH</span>          <span id="healthValue" class="hud-value">200</span>
           <div id="healthBar"><div id="healthFill"></div></div>
         </div>
         <div class="hud-chip"><span class="hud-label">AMMO</span><span id="ammoValue" class="hud-value">30 / 120</span></div>
@@ -253,7 +253,8 @@
         <button id="camBtn" aria-label="Switch camera view">CAM: 3P</button>
         <button id="swapBtn" aria-label="Swap assault rifle and high damage rifle">SWAP GUN</button>
         <button id="nvgBtn" aria-label="Toggle night vision goggles" aria-pressed="false">NVG</button>
-        <button id="driveBtn" aria-label="Drive or exit the police jeep" hidden>DRIVE</button>
+        <button id="driveBtn" aria-label="Drive or exit a vehicle" hidden>DRIVE</button>
+        <button id="musicBtn" aria-label="Toggle action music" aria-pressed="true">MUSIC ON</button>
         <button id="settingsBtn" aria-label="Open settings">⚙</button>
       </div>
     </div>
@@ -272,11 +273,9 @@
       </div>
     </div>
     <div id="actionButtons">
-      <button id="touchZoomBtn" aria-label="Toggle tactical zoom">ZOOM</button>
-      <button id="touchCamBtn" aria-label="Switch camera view">CAM</button>
-      <button id="touchSwapBtn" aria-label="Cycle weapon">WEAPON (Q)</button>
-      <button id="touchNvgBtn" aria-label="Toggle night vision goggles">NVG</button>
-      <button id="touchDriveBtn" aria-label="Drive or exit police jeep" hidden>DRIVE (E)</button>
+      <button id="c4Btn" aria-label="Place C4 explosive">C4</button>
+      <button id="detonateBtn" aria-label="Detonate placed C4" disabled>DETONATE</button>
+      <button id="touchDriveBtn" aria-label="Drive or exit a vehicle" hidden>DRIVE (E)</button>
     </div>
   </main>
 
@@ -357,6 +356,8 @@
     const assetPromises = [
       loadAsset('city', './sf-street.glb'),
       loadAsset('jeep', './jeep.glb'),
+      loadAsset('truck', './M939 Truck.glb'),
+      loadAsset('c4', './C4.glb'),
       loadAsset('soldier', './soldier.glb'),
       loadAsset('assault', './assault.glb'),
       loadAsset('rifle', './rifle.glb'),
@@ -376,13 +377,13 @@
       console.error(error);
     });
 
-    let scene, camera, renderer, clock, player, cityRoot, jeepRoot, hemiLight, sunLight;
+    let scene, camera, renderer, clock, player, cityRoot, jeepRoot, truckRoot, activeVehicle, hemiLight, sunLight;
     let gunHolder, viewGunModel, thirdGunHolder, gunModel, gunType = 'assault';
-    let mixerList = [], enemyList = [], bloodParticles = [], tracers = [];
+    let mixerList = [], enemyList = [], bloodParticles = [], tracers = [], medkits = [], placedC4 = [];
     let active = false, paused = false, gameOver = false, started = false;
     let missionMode = 'day', nvgOn = false;
     let yaw = 0, pitch = -0.05, zoomed = false, firstPerson = false;
-    let health = 100, wave = 1, enemiesRemaining = 0, enemySpawnQueue = 0;
+    let health = 200, wave = 1, enemiesRemaining = 0, enemySpawnQueue = 0;
     let assaultAmmo = 30, assaultReserve = 120, rifleAmmo = 12, rifleReserve = 48;
     let shotgunAmmo = 8, shotgunReserve = 32;
     let driving = false, jeepSpeed = 0;
@@ -390,7 +391,7 @@
     let lookSensitivity = 1, masterVolume = .7, muted = false;
     let damageFlashTimeout, hitTimeout;
     let touchLookId = null, touchLookStart = null, joystickId = null, joystickVector = {x:0,y:0};
-    let audioCtx, masterGain;
+    let audioCtx, masterGain, musicTimer = null, musicStep = 0, musicOn = true;
     const keys = new Set();
     const raycaster = new THREE.Raycaster();
     const tmpV = new THREE.Vector3();
@@ -444,18 +445,25 @@
 
       jeepRoot = assets.jeep.scene;
       jeepRoot.scale.set(.8, .8, .8);
-      jeepRoot.updateMatrixWorld(true);
-      alignBottom(jeepRoot);
-      jeepRoot.position.set(5.8, groundY(5.8, -4), -4);
+      prepareVehicle(jeepRoot);
+      jeepRoot.position.set(5.8, 0, -4);
       jeepRoot.rotation.y = Math.PI * .12;
       scene.add(jeepRoot);
+
+      truckRoot = assets.truck.scene;
+      truckRoot.scale.set(1, 1, 1);
+      prepareVehicle(truckRoot);
+      truckRoot.position.set(-6.5, 0, -4);
+      truckRoot.rotation.y = -Math.PI * .12;
+      scene.add(truckRoot);
 
       player = new THREE.Group();
       const soldier = cloneSoldier();
       player.add(soldier);
       player.userData.model = soldier;
       scene.add(player);
-      positionOnGround(player, 0, 0);
+      const spawn = findOpenSpawn();
+      player.position.set(spawn.x, 0, spawn.z);
 
       gunHolder = new THREE.Group();
       camera.add(gunHolder);
@@ -466,6 +474,7 @@
       player.userData.model.add(thirdGunHolder);
       prepareGun();
       updateAmmo();
+      updateHealth();
 
       bindUI();
       bindInput();
@@ -490,16 +499,33 @@
       root.position.y -= box.min.y;
     }
 
+    function prepareVehicle(root) {
+      root.updateMatrixWorld(true);
+      alignBottom(root);
+      root.traverse(o => {
+        if (!o.isMesh) return;
+        o.castShadow = true;
+        o.receiveShadow = true;
+        o.frustumCulled = false;
+      });
+    }
+
     function cloneSoldier() {
       const model = THREE.SkeletonUtils.clone(assets.soldier.scene);
       model.scale.set(.45, .45, .45);
       model.updateMatrixWorld(true);
       alignBottom(model);
-      model.traverse(o => {
-        if (o.isMesh) o.rotation.y = Math.PI;
-      });
+      model.rotation.set(0, 0, 0);
       model.traverse(o => {
         if (o.isMesh) {
+          o.rotation.x = 0;
+          o.rotation.z = 0;
+          o.frustumCulled = false;
+          const materials = Array.isArray(o.material) ? o.material : [o.material];
+          materials.forEach(material => {
+            material.side = THREE.DoubleSide;
+            material.needsUpdate = true;
+          });
           o.castShadow = true;
           o.receiveShadow = true;
         }
@@ -533,11 +559,34 @@
       const dz = to.z - from.z;
       const distance = Math.hypot(dx, dz);
       if (distance < .001) return false;
-      const origin = new THREE.Vector3(from.x, 1.15, from.z);
-      raycaster.set(origin, new THREE.Vector3(dx / distance, 0, dz / distance));
-      raycaster.far = distance + radius;
-      const hits = raycaster.intersectObjects(colliders, false);
-      return hits.some(hit => hit.distance < distance + radius);
+      const target = new THREE.Vector3(to.x, .8, to.z);
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        const direction = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
+        raycaster.set(target, direction);
+        raycaster.far = radius;
+        if (raycaster.intersectObjects(colliders, false).length) return true;
+      }
+      return false;
+    }
+
+    function findOpenSpawn() {
+      const candidates = [
+        {x:0,z:0}, {x:0,z:8}, {x:8,z:0}, {x:-8,z:0}, {x:0,z:-8},
+        {x:12,z:0}, {x:-12,z:0}, {x:0,z:12}, {x:0,z:-12}
+      ];
+      return candidates.find(point => !isBlockedAt(point.x, point.z, 2.2)) || candidates[0];
+    }
+
+    function isBlockedAt(x, z, radius) {
+      const target = new THREE.Vector3(x, .8, z);
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        raycaster.set(target, new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)));
+        raycaster.far = radius;
+        if (raycaster.intersectObjects(colliders, false).length) return true;
+      }
+      return false;
     }
 
     function prepareGun() {
@@ -583,15 +632,14 @@
       $('settingsBtn').addEventListener('click', openSettings);
       $('closeSettings').addEventListener('click', closeSettings);
       $('zoomBtn').addEventListener('click', toggleZoom);
-      $('touchZoomBtn').addEventListener('click', toggleZoom);
       $('camBtn').addEventListener('click', toggleCamera);
-      $('touchCamBtn').addEventListener('click', toggleCamera);
       $('swapBtn').addEventListener('click', swapGun);
-      $('touchSwapBtn').addEventListener('click', swapGun);
       $('driveBtn').addEventListener('click', toggleVehicle);
       $('touchDriveBtn').addEventListener('click', toggleVehicle);
+      $('c4Btn').addEventListener('click', placeC4);
+      $('detonateBtn').addEventListener('click', detonateC4);
+      $('musicBtn').addEventListener('click', toggleMusic);
       $('nvgBtn').addEventListener('click', toggleNVG);
-      $('touchNvgBtn').addEventListener('click', toggleNVG);
       $('missionToggle').addEventListener('click', toggleMission);
       $('reloadBtn').addEventListener('click', reload);
       $('fireBtn').addEventListener('pointerdown', e => { e.preventDefault(); shooting = true; pointerShoot(); });
@@ -705,6 +753,7 @@
       gameOver = false;
       $('startScreen').classList.add('hidden');
       $('gameOver').classList.add('hidden');
+      if (musicOn) startMusic();
       spawnWave();
     }
 
@@ -715,6 +764,89 @@
       masterGain = audioCtx.createGain();
       masterGain.gain.value = muted ? 0 : masterVolume;
       masterGain.connect(audioCtx.destination);
+    }
+
+    function toggleMusic() {
+      musicOn = !musicOn;
+      $('musicBtn').textContent = musicOn ? 'MUSIC ON' : 'MUSIC OFF';
+      $('musicBtn').setAttribute('aria-pressed', String(musicOn));
+      if (musicOn && active) startMusic();
+      else stopMusic();
+    }
+
+    function startMusic() {
+      if (!audioCtx || !musicOn || musicTimer) return;
+      musicStep = 0;
+      musicTimer = setInterval(() => {
+        if (!audioCtx || muted || !musicOn) return;
+        const now = audioCtx.currentTime;
+        const step = musicStep++ % 16;
+        if (step % 4 === 0) playMusicKick(now);
+        if (step === 4 || step === 12) playMusicSnare(now);
+        if (step % 2 === 0) playMusicHat(now);
+        playMusicBass(now, step);
+      }, 125);
+    }
+
+    function stopMusic() {
+      if (musicTimer) clearInterval(musicTimer);
+      musicTimer = null;
+    }
+
+    function playMusicKick(now) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.frequency.setValueAtTime(110, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + .16);
+      gain.gain.setValueAtTime(.7, now);
+      gain.gain.exponentialRampToValueAtTime(.001, now + .18);
+      osc.connect(gain).connect(masterGain);
+      osc.start(now); osc.stop(now + .19);
+    }
+
+    function playMusicSnare(now) {
+      const length = Math.floor(audioCtx.sampleRate * .11);
+      const buffer = audioCtx.createBuffer(1, length, audioCtx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+      const source = audioCtx.createBufferSource();
+      const filter = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+      source.buffer = buffer;
+      filter.type = 'highpass';
+      filter.frequency.value = 900;
+      gain.gain.value = .22;
+      source.connect(filter).connect(gain).connect(masterGain);
+      source.start(now);
+    }
+
+    function playMusicHat(now) {
+      const length = Math.floor(audioCtx.sampleRate * .035);
+      const buffer = audioCtx.createBuffer(1, length, audioCtx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+      const source = audioCtx.createBufferSource();
+      const filter = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+      source.buffer = buffer;
+      filter.type = 'highpass';
+      filter.frequency.value = 5500;
+      gain.gain.value = .09;
+      source.connect(filter).connect(gain).connect(masterGain);
+      source.start(now);
+    }
+
+    function playMusicBass(now, step) {
+      const notes = [55,55,55,65.41,55,55,73.42,65.41];
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.value = notes[Math.floor(step / 2) % notes.length];
+      gain.gain.setValueAtTime(.001, now);
+      gain.gain.exponentialRampToValueAtTime(.16, now + .025);
+      gain.gain.exponentialRampToValueAtTime(.001, now + .22);
+      osc.connect(gain).connect(masterGain);
+      osc.start(now); osc.stop(now + .23);
     }
 
     function playShot() {
@@ -817,26 +949,32 @@
       if (driving) {
         driving = false;
         jeepSpeed = 0;
-        player.position.copy(jeepRoot.position);
-        player.position.x += Math.cos(jeepRoot.rotation.y) * 1.8;
-        player.position.z -= Math.sin(jeepRoot.rotation.y) * 1.8;
-        player.position.y = groundY(player.position.x, player.position.z);
+        player.position.copy(activeVehicle.position);
+        player.position.x += Math.cos(activeVehicle.rotation.y) * 1.8;
+        player.position.z -= Math.sin(activeVehicle.rotation.y) * 1.8;
+        player.position.y = 0;
         player.visible = true;
         updateVehicleButton();
         playZoomClick();
         return;
       }
-      if (player.position.distanceTo(jeepRoot.position) > 5) return;
+      const vehicles = [jeepRoot, truckRoot];
+      const nearest = vehicles.reduce((best, vehicle) => {
+        const distance = player.position.distanceTo(vehicle.position);
+        return !best || distance < best.distance ? {vehicle, distance} : best;
+      }, null);
+      if (!nearest || nearest.distance > 5) return;
+      activeVehicle = nearest.vehicle;
       driving = true;
       jeepSpeed = 0;
       player.visible = false;
-      player.position.copy(jeepRoot.position);
+      player.position.copy(activeVehicle.position);
       updateVehicleButton();
       playZoomClick();
     }
 
     function updateVehicleButton() {
-      const nearby = player.position.distanceTo(jeepRoot.position) <= 5;
+      const nearby = [jeepRoot, truckRoot].some(vehicle => player.position.distanceTo(vehicle.position) <= 5);
       ['driveBtn', 'touchDriveBtn'].forEach(id => {
         $(id).hidden = !(nearby || driving);
         $(id).textContent = driving ? 'EXIT (E)' : 'DRIVE (E)';
@@ -855,18 +993,18 @@
         (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
       steer -= joystickVector.x;
       jeepSpeed = THREE.MathUtils.lerp(jeepSpeed, throttle * 9, Math.min(1, dt * 2.8));
-      jeepRoot.rotation.y += steer * dt * 1.55 * Math.min(1, Math.abs(jeepSpeed) / 2);
-      const forward = new THREE.Vector3(-Math.sin(jeepRoot.rotation.y), 0, -Math.cos(jeepRoot.rotation.y));
-      const next = jeepRoot.position.clone().addScaledVector(forward, jeepSpeed * dt);
-      if (!blockedMove(jeepRoot.position, next, 1.25)) {
-        jeepRoot.position.copy(next);
-        jeepRoot.position.y = groundY(jeepRoot.position.x, jeepRoot.position.z);
+      activeVehicle.rotation.y += steer * dt * 1.55 * Math.min(1, Math.abs(jeepSpeed) / 2);
+      const forward = new THREE.Vector3(-Math.sin(activeVehicle.rotation.y), 0, -Math.cos(activeVehicle.rotation.y));
+      const next = activeVehicle.position.clone().addScaledVector(forward, jeepSpeed * dt);
+      if (!blockedMove(activeVehicle.position, next, 1.25)) {
+        activeVehicle.position.copy(next);
+        activeVehicle.position.y = 0;
       } else {
         jeepSpeed *= -.15;
       }
-      player.position.copy(jeepRoot.position);
+      player.position.copy(activeVehicle.position);
       enemyList.forEach(enemy => {
-        if (!enemy.dead && enemy.model.position.distanceTo(jeepRoot.position) < 2.1) {
+        if (!enemy.dead && enemy.model.position.distanceTo(activeVehicle.position) < 2.1) {
           damageEnemy(enemy, 140, enemy.model.position);
         }
       });
@@ -906,7 +1044,6 @@
       nvgOn = !nvgOn;
       $('nvgOverlay').classList.toggle('on', nvgOn);
       $('nvgBtn').classList.toggle('nvg-active', nvgOn);
-      $('touchNvgBtn').classList.toggle('nvg-active', nvgOn);
       $('nvgBtn').setAttribute('aria-pressed', String(nvgOn));
       applyMissionLighting(wave % 2 === 0 || missionMode === 'night');
       enemyList.forEach(enemy => setEnemyNVG(enemy.model, nvgOn));
@@ -1007,6 +1144,70 @@
       }
     }
 
+    function placeC4() {
+      if (!active || paused || placedC4.length >= 3) return;
+      const c4 = THREE.SkeletonUtils.clone(assets.c4.scene);
+      c4.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(c4);
+      const size = box.getSize(new THREE.Vector3());
+      const scale = .48 / Math.max(size.x, size.y, size.z);
+      c4.scale.multiplyScalar(scale);
+      c4.updateMatrixWorld(true);
+      alignBottom(c4);
+      c4.position.set(player.position.x, 0, player.position.z);
+      c4.traverse(o => {
+        if (!o.isMesh) return;
+        o.castShadow = true;
+        o.frustumCulled = false;
+        const materials = Array.isArray(o.material) ? o.material : [o.material];
+        materials.forEach(material => { material.side = THREE.DoubleSide; });
+      });
+      scene.add(c4);
+      placedC4.push(c4);
+      $('c4Btn').textContent = 'C4 ' + placedC4.length + '/3';
+      $('detonateBtn').disabled = false;
+      playZoomClick();
+    }
+
+    function detonateC4() {
+      if (!active || !placedC4.length) return;
+      placedC4.forEach(c4 => {
+        const point = c4.position.clone();
+        createExplosion(point);
+        enemyList.slice().forEach(enemy => {
+          if (!enemy.dead && enemy.model.position.distanceTo(point) < 12) {
+            const falloff = Math.max(.35, 1 - enemy.model.position.distanceTo(point) / 15);
+            damageEnemy(enemy, Math.round(180 * falloff), enemy.model.position);
+          }
+        });
+        scene.remove(c4);
+      });
+      placedC4 = [];
+      $('c4Btn').textContent = 'C4';
+      $('detonateBtn').disabled = true;
+    }
+
+    function createExplosion(point) {
+      const flash = new THREE.PointLight(0xff7a22, 8, 18, 2);
+      flash.position.copy(point).add(new THREE.Vector3(0, 1.2, 0));
+      scene.add(flash);
+      setTimeout(() => scene.remove(flash), 220);
+      for (let i = 0; i < 34; i++) {
+        const particle = new THREE.Mesh(
+          new THREE.SphereGeometry(.045 + Math.random() * .08, 5, 5),
+          new THREE.MeshBasicMaterial({color: i % 3 ? 0xff7a22 : 0xffcf66})
+        );
+        particle.position.copy(point).add(new THREE.Vector3(0, .8, 0));
+        scene.add(particle);
+        bloodParticles.push({
+          p: particle,
+          velocity: new THREE.Vector3((Math.random() - .5) * 12, Math.random() * 8 + 2, (Math.random() - .5) * 12),
+          born: performance.now(),
+          life: 850
+        });
+      }
+    }
+
     function createTracer(from, to) {
       const geometry = new THREE.BufferGeometry().setFromPoints([from,to]);
       const material = new THREE.LineBasicMaterial({color:0xffd75a,transparent:true,opacity:.85});
@@ -1027,12 +1228,50 @@
         enemiesRemaining--;
         enemy.model.visible = false;
         scene.remove(enemy.model);
+        dropMedkit(enemy.model.position);
         enemyList = enemyList.filter(e => e !== enemy);
         if (enemiesRemaining <= 0) {
           wave++;
           setTimeout(() => { if (active && !gameOver) setWave(wave); }, 1800);
         }
       }
+    }
+
+    function dropMedkit(point) {
+        const kit = new THREE.Group();
+        const box = new THREE.Mesh(
+          new THREE.BoxGeometry(.48, .32, .16),
+          new THREE.MeshStandardMaterial({color:0x35d66a,emissive:0x0d5f28,emissiveIntensity:.35,roughness:.55})
+        );
+        const crossH = new THREE.Mesh(new THREE.BoxGeometry(.07,.22,.025), new THREE.MeshBasicMaterial({color:0xffffff}));
+        const crossV = new THREE.Mesh(new THREE.BoxGeometry(.22,.07,.025), new THREE.MeshBasicMaterial({color:0xffffff}));
+        crossH.position.z = .09;
+        crossV.position.z = .09;
+        kit.add(box,crossH,crossV);
+        kit.position.copy(point);
+        kit.position.y = .16;
+        scene.add(kit);
+        medkits.push({model:kit,born:performance.now()});
+    }
+
+    function updateMedkits(now) {
+        medkits = medkits.filter(medkit => {
+          if (medkit.model.position.distanceTo(player.position) < 1.35) {
+            health = Math.min(200, health + 25);
+            updateHealth();
+            scene.remove(medkit.model);
+            playHit();
+            return false;
+          }
+          medkit.model.rotation.y += .018;
+          medkit.model.position.y = .16 + Math.sin(now * .004) * .06;
+          return now - medkit.born < 30000;
+        });
+    }
+
+    function updateHealth() {
+        $('healthValue').textContent = Math.round(health);
+        $('healthFill').style.width = Math.min(100, health / 200 * 100) + '%';
     }
 
     function createBlood(point) {
@@ -1051,24 +1290,31 @@
       $('waveBanner').classList.add('show');
       setTimeout(() => $('waveBanner').classList.remove('show'), 1600);
       applyMissionLighting(number % 2 === 0 || missionMode === 'night');
-      enemiesRemaining = 2 + number;
+      enemiesRemaining = Math.min(8, 6 + number - 1);
       enemySpawnQueue = enemiesRemaining;
       spawnEnemies();
     }
 
     function spawnEnemies() {
       while (enemySpawnQueue > 0) {
-        const angle = Math.random() * Math.PI * 2;
-        const distance = 12 + Math.random()*18;
-        const x = player.position.x + Math.sin(angle)*distance;
-        const z = player.position.z + Math.cos(angle)*distance;
+        let point = null;
+        for (let attempt = 0; attempt < 40 && !point; attempt++) {
+          const angle = Math.random() * Math.PI * 2;
+          const distance = 12 + Math.random() * 18;
+          const candidate = {
+            x: player.position.x + Math.sin(angle) * distance,
+            z: player.position.z + Math.cos(angle) * distance
+          };
+          if (!isBlockedAt(candidate.x, candidate.z, 1.35)) point = candidate;
+        }
+        if (!point) point = findOpenSpawn();
         const model = cloneSoldier();
         model.scale.multiplyScalar(.96);
-        model.rotation.y = angle + Math.PI;
-        positionOnGround(model, x, z);
+        model.rotation.set(0, Math.atan2(point.x - player.position.x, point.z - player.position.z) + Math.PI, 0);
+        model.position.set(point.x, 0, point.z);
         setEnemyNVG(model, nvgOn);
         scene.add(model);
-        enemyList.push({model,health:100,attackTimer:1+Math.random()*2,dead:false});
+        enemyList.push({model,health:100,attackTimer:1.2,dead:false});
         enemySpawnQueue--;
       }
     }
@@ -1081,8 +1327,7 @@
     function takeDamage(amount) {
       if (gameOver) return;
       health = Math.max(0, health - amount);
-      $('healthValue').textContent = Math.round(health);
-      $('healthFill').style.width = health + '%';
+      updateHealth();
       $('damageVignette').classList.add('flash');
       clearTimeout(damageFlashTimeout);
       damageFlashTimeout = setTimeout(() => $('damageVignette').classList.remove('flash'), 260);
@@ -1094,6 +1339,7 @@
       gameOver = true;
       active = false;
       shooting = false;
+      stopMusic();
       $('finalStats').textContent = 'Wave ' + wave + ' · City held';
       $('gameOver').classList.remove('hidden');
     }
@@ -1131,7 +1377,7 @@
         next.addScaledVector(right, mx * speed);
         if (!blockedMove(player.position, next)) {
           player.position.copy(next);
-          player.position.y = groundY(player.position.x,player.position.z);
+          player.position.y = 0;
         }
       }
       setWalkingAnimation(player.userData.model, len > .001);
@@ -1156,17 +1402,17 @@
           const next = enemy.model.position.clone().addScaledVector(diff, dt * (1.05 + wave*.08));
           if (!blockedMove(enemy.model.position, next, .35)) {
             enemy.model.position.copy(next);
-            enemy.model.position.y = groundY(enemy.model.position.x, enemy.model.position.z);
+            enemy.model.position.y = 0;
           }
           setWalkingAnimation(enemy.model, true);
-          enemy.model.rotation.y = Math.atan2(-diff.x,-diff.z) + Math.PI;
+          enemy.model.rotation.set(0, Math.atan2(-diff.x,-diff.z) + Math.PI, 0);
         } else {
           setWalkingAnimation(enemy.model, false);
         }
         enemy.attackTimer -= dt;
-        if (enemy.attackTimer <= 0 && distance < 23) {
-          enemy.attackTimer = Math.max(.75,2.2-wave*.08)+Math.random();
-          if (Math.random() < .72) takeDamage(4 + wave);
+        if (enemy.attackTimer <= 0 && distance < 2.2) {
+          enemy.attackTimer = 1.2;
+          takeDamage(8);
         }
       });
     }
@@ -1177,12 +1423,12 @@
       camera.updateProjectionMatrix();
       const forward = new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
       if (driving) {
-        const vehicleForward = new THREE.Vector3(-Math.sin(jeepRoot.rotation.y), 0, -Math.cos(jeepRoot.rotation.y));
-        const desired = jeepRoot.position.clone()
+        const vehicleForward = new THREE.Vector3(-Math.sin(activeVehicle.rotation.y), 0, -Math.cos(activeVehicle.rotation.y));
+        const desired = activeVehicle.position.clone()
           .add(new THREE.Vector3(0, 2.1, 0))
           .addScaledVector(vehicleForward, -7.5);
         camera.position.lerp(desired, Math.min(1, dt * 9));
-        const look = jeepRoot.position.clone().add(new THREE.Vector3(0, 1.1, 0)).addScaledVector(vehicleForward, 7);
+        const look = activeVehicle.position.clone().add(new THREE.Vector3(0, 1.1, 0)).addScaledVector(vehicleForward, 7);
         camera.lookAt(look);
         gunHolder.visible = false;
         return;
@@ -1230,6 +1476,7 @@
         updateVehicle(dt);
         if (!driving) updatePlayer(dt);
         updateEnemies(dt,now);
+        updateMedkits(now);
         if (shooting) pointerShoot();
       }
       updateCamera(dt);
