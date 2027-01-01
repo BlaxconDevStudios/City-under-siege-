@@ -165,6 +165,28 @@
     #waveBanner { position:absolute; top:16%; left:50%; transform:translateX(-50%); opacity:0; color:#fff; font-weight:900; letter-spacing:.18em; font-size:clamp(24px,5vw,52px); text-shadow:0 4px 18px #000; transition:.35s; }
     #waveBanner.show { opacity:1; }
     #mobileControls { position:absolute; inset:auto 0 calc(10px + var(--safe-bottom)) 0; display:flex; justify-content:space-between; align-items:flex-end; padding:0 calc(12px + var(--safe-left)) 0 calc(12px + var(--safe-right)); pointer-events:none; }
+    #vehicleControls { position:absolute; inset:auto 0 calc(10px + var(--safe-bottom)) 0; display:none; justify-content:space-between; align-items:flex-end; padding:0 calc(12px + var(--safe-left)) 0 calc(12px + var(--safe-right)); pointer-events:none; }
+    #vehicleSteering { width:clamp(150px,30vw,220px); height:clamp(150px,30vw,220px); pointer-events:auto; display:grid; place-items:center; }
+    #steeringWheel {
+      width:86%; aspect-ratio:1; border:clamp(8px,1.5vw,14px) solid rgba(255,255,255,.78); border-radius:50%;
+      background:radial-gradient(circle,rgba(255,204,51,.2) 0 12%,transparent 13%), repeating-conic-gradient(from 0deg,rgba(255,255,255,.5) 0 2deg,transparent 2deg 30deg);
+      box-shadow:0 8px 28px #000,inset 0 0 18px rgba(0,0,0,.7); touch-action:none; position:relative;
+    }
+    #steeringWheel::before, #steeringWheel::after { content:""; position:absolute; left:50%; top:50%; width:52%; height:7%; background:rgba(255,255,255,.72); transform:translate(-50%,-50%); border-radius:99px; }
+    #steeringWheel::after { width:7%; height:52%; }
+    #steeringWheel i { position:absolute; left:50%; top:50%; width:22%; aspect-ratio:1; transform:translate(-50%,-50%); border:3px solid #ffcc33; border-radius:50%; background:#101820; z-index:2; }
+    #steeringArrows { display:flex; gap:clamp(10px,3vw,22px); pointer-events:auto; }
+    #steeringArrows button { width:clamp(72px,16vw,110px); height:clamp(72px,16vw,110px); border-radius:50%; font-size:clamp(26px,6vw,44px); touch-action:none; }
+    #pedals { display:flex; gap:clamp(10px,2.5vw,18px); align-items:flex-end; pointer-events:auto; }
+    #pedals button { width:clamp(78px,17vw,118px); min-height:clamp(98px,21vw,150px); border-radius:18px; touch-action:none; font-size:clamp(13px,3vw,18px); }
+    #gasPedal { background:linear-gradient(145deg,#43a957,#126327); }
+    #brakePedal { background:linear-gradient(145deg,#d93c50,#7a0d20); }
+    body.driving #vehicleControls { display:flex; }
+    body.driving #joystick { display:none; }
+    body.driving #actionButtons { display:none; }
+    body.driving #mobileControls { pointer-events:none; }
+    body.driving #mobileControls .touch-actions { display:none; }
+    body.driving #vehicleControls button.active { border-color:#fff; box-shadow:0 0 24px rgba(255,204,51,.65), inset 0 0 18px rgba(255,255,255,.18); }
     #joystick { width:clamp(118px,24vw,180px); aspect-ratio:1; border:2px solid rgba(255,255,255,.42); border-radius:50%; background:rgba(8,13,19,.42); position:relative; pointer-events:auto; touch-action:none; }
     #joystickKnob { position:absolute; width:44%; aspect-ratio:1; left:28%; top:28%; border-radius:50%; background:rgba(255,204,51,.78); border:2px solid #fff; box-shadow:0 5px 18px #000; }
     .touch-actions { display:flex; gap:10px; align-items:flex-end; pointer-events:auto; }
@@ -194,6 +216,7 @@
     @media (pointer:fine) {
       #mobileControls { display:none; }
       #actionButtons { bottom:calc(16px + var(--safe-bottom)); }
+      body.driving #mobileControls { display:flex; }
     }
     @media (max-height:520px) {
       #hud { font-size:90%; }
@@ -272,6 +295,19 @@
         <button id="fireBtn" aria-label="Fire weapon">FIRE</button>
       </div>
     </div>
+    <div id="vehicleControls" aria-label="Vehicle driving controls">
+      <div id="vehicleSteering">
+        <div id="steeringArrows">
+          <button id="steerLeft" aria-label="Steer left">◀</button>
+          <button id="steerRight" aria-label="Steer right">▶</button>
+        </div>
+        <div id="steeringWheel" aria-label="Rotational steering wheel"><i></i></div>
+      </div>
+      <div id="pedals">
+        <button id="brakePedal" aria-label="Brake or reverse">BRAKE / REV</button>
+        <button id="gasPedal" aria-label="Accelerate">GAS</button>
+      </div>
+    </div>
     <div id="actionButtons">
       <button id="c4Btn" aria-label="Place C4 explosive">C4</button>
       <button id="detonateBtn" aria-label="Detonate placed C4" disabled>DETONATE</button>
@@ -298,6 +334,13 @@
         <select id="qualitySelect" aria-label="Graphics quality">
           <option value="low">Low — Mobile Performance</option>
           <option value="high" selected>High</option>
+        </select>
+      </div>
+      <div class="setting">
+        <label for="vehicleControlsSelect"><span>Vehicle Controls</span></label>
+        <select id="vehicleControlsSelect" aria-label="Vehicle controls">
+          <option value="arrows">Arrows</option>
+          <option value="wheel">Steering Wheel</option>
         </select>
       </div>
       <div class="setting toggle-row">
@@ -386,7 +429,10 @@
     let health = 200, wave = 1, enemiesRemaining = 0, enemySpawnQueue = 0;
     let assaultAmmo = 30, assaultReserve = 120, rifleAmmo = 12, rifleReserve = 48;
     let shotgunAmmo = 8, shotgunReserve = 32;
-    let driving = false, jeepSpeed = 0;
+    let driving = false, jeepSpeed = 0, vehicleCameraMode = 'chase';
+    let vehicleControlMode = localStorage.getItem('cityUnderSiegeVehicleControls') || 'arrows';
+    let vehicleSteeringInput = 0, vehicleSteeringVisual = 0, vehiclePedalInput = 0;
+    let steeringPointerId = null, steeringDragStartX = 0, steeringDragAngle = 0;
     let shooting = false, reloading = false, lastShot = 0, nextDamageTick = 0;
     let lookSensitivity = 1, masterVolume = .7, muted = false;
     let damageFlashTimeout, hitTimeout;
@@ -469,7 +515,7 @@
       camera.add(gunHolder);
       scene.add(camera);
       thirdGunHolder = new THREE.Group();
-      thirdGunHolder.position.set(.24, 1.05, .42);
+      thirdGunHolder.position.set(.24, 1.1, .42);
       thirdGunHolder.rotation.set(0, Math.PI, 0);
       player.userData.model.add(thirdGunHolder);
       prepareGun();
@@ -511,15 +557,21 @@
     }
 
     function cloneSoldier() {
-      const model = THREE.SkeletonUtils.clone(assets.soldier.scene);
-      model.scale.set(.45, .45, .45);
-      model.updateMatrixWorld(true);
-      alignBottom(model);
-      model.rotation.set(0, 0, 0);
-      model.traverse(o => {
+      const pivot = new THREE.Group();
+      const soldierMesh = THREE.SkeletonUtils.clone(assets.soldier.scene);
+      soldierMesh.scale.set(.45, .45, .45);
+      soldierMesh.updateMatrixWorld(true);
+      const sourceBox = new THREE.Box3().setFromObject(soldierMesh);
+      const sourceSize = sourceBox.getSize(new THREE.Vector3());
+      if (sourceSize.y < sourceSize.z && sourceSize.z >= sourceSize.x) {
+        soldierMesh.rotation.x = Math.PI / 2;
+      } else if (sourceSize.y < sourceSize.x) {
+        soldierMesh.rotation.z = -Math.PI / 2;
+      }
+      soldierMesh.updateMatrixWorld(true);
+      alignBottom(soldierMesh);
+      soldierMesh.traverse(o => {
         if (o.isMesh) {
-          o.rotation.x = 0;
-          o.rotation.z = 0;
           o.frustumCulled = false;
           const materials = Array.isArray(o.material) ? o.material : [o.material];
           materials.forEach(material => {
@@ -530,17 +582,29 @@
           o.receiveShadow = true;
         }
       });
-      const mixer = new THREE.AnimationMixer(model);
+      pivot.add(soldierMesh);
+      const mixer = new THREE.AnimationMixer(soldierMesh);
       const clip = assets.soldier.animations && assets.soldier.animations[0];
       const walkAction = clip ? mixer.clipAction(clip) : null;
       if (walkAction) {
         walkAction.play();
         walkAction.paused = true;
       }
-      model.userData.mixer = mixer;
-      model.userData.walkAction = walkAction;
+      const limbs = [];
+      soldierMesh.traverse(o => {
+        const name = (o.name || '').toLowerCase();
+        if (o.isBone && (name.includes('arm') || name.includes('leg') || name.includes('thigh') || name.includes('shin'))) {
+          limbs.push({bone:o, base:o.rotation.x, side:name.includes('left') || name.includes('_l') ? -1 : 1});
+        }
+      });
+      pivot.userData.mesh = soldierMesh;
+      pivot.userData.mixer = mixer;
+      pivot.userData.walkAction = walkAction;
+      pivot.userData.limbs = limbs;
+      pivot.userData.walkPhase = 0;
+      pivot.userData.walkMoving = false;
       mixerList.push(mixer);
-      return model;
+      return pivot;
     }
 
     function groundY(x, z) {
@@ -664,6 +728,14 @@
         resize();
       });
       $('handedToggle').addEventListener('change', e => document.body.classList.toggle('right-handed', e.target.checked));
+      $('vehicleControlsSelect').value = vehicleControlMode;
+      $('vehicleControlsSelect').addEventListener('change', e => {
+        vehicleControlMode = e.target.value;
+        localStorage.setItem('cityUnderSiegeVehicleControls', vehicleControlMode);
+        updateVehicleControlMode();
+      });
+      bindVehicleControls();
+      updateVehicleControlMode();
     }
 
     function bindInput() {
@@ -735,6 +807,62 @@
       if (len > max) { x = x / len * max; y = y / len * max; }
       joystickVector = {x:x/max,y:y/max};
       $('joystickKnob').style.transform = `translate(${x}px,${y}px)`;
+    }
+
+    function bindVehicleControls() {
+      const left = $('steerLeft');
+      const right = $('steerRight');
+      const gas = $('gasPedal');
+      const brake = $('brakePedal');
+      const holdButton = (button, setValue) => {
+        button.addEventListener('pointerdown', e => {
+          e.preventDefault();
+          button.setPointerCapture(e.pointerId);
+          setValue(true);
+          button.classList.add('active');
+        });
+        const release = () => {
+          setValue(false);
+          button.classList.remove('active');
+        };
+        button.addEventListener('pointerup', release);
+        button.addEventListener('pointercancel', release);
+      };
+      holdButton(left, held => { vehicleSteeringInput = held ? -1 : 0; });
+      holdButton(right, held => { vehicleSteeringInput = held ? 1 : 0; });
+      holdButton(gas, held => { vehiclePedalInput = held ? 1 : 0; });
+      holdButton(brake, held => { vehiclePedalInput = held ? -1 : 0; });
+
+      const wheel = $('steeringWheel');
+      wheel.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        steeringPointerId = e.pointerId;
+        steeringDragStartX = e.clientX;
+        steeringDragAngle = vehicleSteeringVisual;
+        wheel.setPointerCapture(e.pointerId);
+      });
+      wheel.addEventListener('pointermove', e => {
+        if (steeringPointerId !== e.pointerId) return;
+        const delta = (e.clientX - steeringDragStartX) / Math.max(120, wheel.clientWidth) * 180;
+        vehicleSteeringVisual = THREE.MathUtils.clamp(steeringDragAngle + delta, -90, 90);
+        vehicleSteeringInput = vehicleSteeringVisual / 90;
+      });
+      const releaseWheel = e => {
+        if (steeringPointerId !== e.pointerId) return;
+        steeringPointerId = null;
+        vehicleSteeringInput = 0;
+      };
+      wheel.addEventListener('pointerup', releaseWheel);
+      wheel.addEventListener('pointercancel', releaseWheel);
+    }
+
+    function updateVehicleControlMode() {
+      const wheel = vehicleControlMode === 'wheel';
+      $('steeringArrows').style.display = wheel ? 'none' : 'flex';
+      $('steeringWheel').style.display = wheel ? 'block' : 'none';
+      vehicleSteeringInput = 0;
+      vehicleSteeringVisual = 0;
+      $('steeringWheel').style.transform = 'rotate(0deg)';
     }
 
     function applyLook(dx, dy) {
@@ -937,6 +1065,12 @@
 
     function toggleCamera() {
       if (!active || paused) return;
+      if (driving) {
+        vehicleCameraMode = vehicleCameraMode === 'chase' ? 'hood' : 'chase';
+        $('camBtn').textContent = 'CAM: ' + (vehicleCameraMode === 'chase' ? 'CHASE' : 'HOOD');
+        playZoomClick();
+        return;
+      }
       firstPerson = !firstPerson;
       $('camBtn').textContent = 'CAM: ' + (firstPerson ? '1P' : '3P');
       player.userData.model.visible = !firstPerson;
@@ -949,11 +1083,15 @@
       if (driving) {
         driving = false;
         jeepSpeed = 0;
+        vehiclePedalInput = 0;
+        vehicleSteeringInput = 0;
         player.position.copy(activeVehicle.position);
         player.position.x += Math.cos(activeVehicle.rotation.y) * 1.8;
         player.position.z -= Math.sin(activeVehicle.rotation.y) * 1.8;
         player.position.y = 0;
         player.visible = true;
+        document.body.classList.remove('driving');
+        $('camBtn').textContent = 'CAM: ' + (firstPerson ? '1P' : '3P');
         updateVehicleButton();
         playZoomClick();
         return;
@@ -967,8 +1105,13 @@
       activeVehicle = nearest.vehicle;
       driving = true;
       jeepSpeed = 0;
+      vehicleCameraMode = 'chase';
+      vehiclePedalInput = 0;
+      vehicleSteeringInput = 0;
       player.visible = false;
       player.position.copy(activeVehicle.position);
+      document.body.classList.add('driving');
+      $('camBtn').textContent = 'CAM: CHASE';
       updateVehicleButton();
       playZoomClick();
     }
@@ -989,9 +1132,18 @@
       let throttle = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
         (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
       throttle -= joystickVector.y;
+      throttle += vehiclePedalInput;
       let steer = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) -
         (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
       steer -= joystickVector.x;
+      steer += vehicleSteeringInput;
+      steer = THREE.MathUtils.clamp(steer, -1, 1);
+      throttle = THREE.MathUtils.clamp(throttle, -1, 1);
+      if (vehicleControlMode === 'wheel') {
+        vehicleSteeringVisual = THREE.MathUtils.lerp(vehicleSteeringVisual, vehicleSteeringInput * 90, Math.min(1, dt * 10));
+        $('steeringWheel').style.transform = `rotate(${vehicleSteeringVisual}deg)`;
+        if (steeringPointerId === null) vehicleSteeringInput = THREE.MathUtils.lerp(vehicleSteeringInput, 0, Math.min(1, dt * 7));
+      }
       jeepSpeed = THREE.MathUtils.lerp(jeepSpeed, throttle * 9, Math.min(1, dt * 2.8));
       activeVehicle.rotation.y += steer * dt * 1.55 * Math.min(1, Math.abs(jeepSpeed) / 2);
       const forward = new THREE.Vector3(-Math.sin(activeVehicle.rotation.y), 0, -Math.cos(activeVehicle.rotation.y));
@@ -1380,15 +1532,27 @@
           player.position.y = 0;
         }
       }
-      setWalkingAnimation(player.userData.model, len > .001);
+      setWalkingAnimation(player.userData.model, len > .001, dt);
       player.rotation.y = yaw;
     }
 
-    function setWalkingAnimation(model, moving) {
+    function setWalkingAnimation(model, moving, dt = 0) {
       const action = model.userData.walkAction;
-      if (!action) return;
-      action.paused = !moving;
-      action.timeScale = moving ? 1 : 0;
+      if (action) {
+        action.paused = !moving;
+        action.timeScale = moving ? 1 : 0;
+        return;
+      }
+      model.userData.walkMoving = moving;
+      model.userData.walkPhase += dt * (moving ? 9 : 0);
+      const phase = model.userData.walkPhase;
+      const bob = moving ? Math.abs(Math.sin(phase * 2)) * .035 : 0;
+      model.position.y = bob;
+      const limbs = model.userData.limbs || [];
+      limbs.forEach(({bone, base, side}) => {
+        const arm = (bone.name || '').toLowerCase().includes('arm');
+        bone.rotation.x = base + (moving ? Math.sin(phase + (side > 0 ? 0 : Math.PI)) * (arm ? .34 : .42) : 0);
+      });
     }
 
     function updateEnemies(dt, now) {
@@ -1404,10 +1568,10 @@
             enemy.model.position.copy(next);
             enemy.model.position.y = 0;
           }
-          setWalkingAnimation(enemy.model, true);
+          setWalkingAnimation(enemy.model, true, dt);
           enemy.model.rotation.set(0, Math.atan2(-diff.x,-diff.z) + Math.PI, 0);
         } else {
-          setWalkingAnimation(enemy.model, false);
+          setWalkingAnimation(enemy.model, false, dt);
         }
         enemy.attackTimer -= dt;
         if (enemy.attackTimer <= 0 && distance < 2.2) {
@@ -1424,11 +1588,22 @@
       const forward = new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
       if (driving) {
         const vehicleForward = new THREE.Vector3(-Math.sin(activeVehicle.rotation.y), 0, -Math.cos(activeVehicle.rotation.y));
-        const desired = activeVehicle.position.clone()
-          .add(new THREE.Vector3(0, 2.1, 0))
-          .addScaledVector(vehicleForward, -7.5);
+        let desired;
+        let look;
+        if (vehicleCameraMode === 'hood') {
+          desired = activeVehicle.position.clone()
+            .add(new THREE.Vector3(0, 1.95, 0))
+            .addScaledVector(vehicleForward, 1.65);
+          look = desired.clone().addScaledVector(vehicleForward, 18);
+        } else {
+          desired = activeVehicle.position.clone()
+            .add(new THREE.Vector3(0, 3.6, 0))
+            .addScaledVector(vehicleForward, -7.5);
+          look = activeVehicle.position.clone()
+            .add(new THREE.Vector3(0, 1.35, 0))
+            .addScaledVector(vehicleForward, 8);
+        }
         camera.position.lerp(desired, Math.min(1, dt * 9));
-        const look = activeVehicle.position.clone().add(new THREE.Vector3(0, 1.1, 0)).addScaledVector(vehicleForward, 7);
         camera.lookAt(look);
         gunHolder.visible = false;
         return;
