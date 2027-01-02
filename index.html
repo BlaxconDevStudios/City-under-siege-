@@ -489,16 +489,24 @@
       });
       scene.add(cityRoot);
 
-      jeepRoot = assets.jeep.scene;
+      const jeepMesh = assets.jeep.scene;
+      jeepMesh.rotation.y += Math.PI;
+      prepareVehicle(jeepMesh);
+      jeepRoot = new THREE.Group();
+      jeepRoot.userData.mesh = jeepMesh;
+      jeepRoot.add(jeepMesh);
       jeepRoot.scale.set(.8, .8, .8);
-      prepareVehicle(jeepRoot);
       jeepRoot.position.set(5.8, 0, -4);
       jeepRoot.rotation.y = Math.PI * .12;
       scene.add(jeepRoot);
 
-      truckRoot = assets.truck.scene;
+      const truckMesh = assets.truck.scene;
+      truckMesh.rotation.y += Math.PI / 2;
+      prepareVehicle(truckMesh);
+      truckRoot = new THREE.Group();
+      truckRoot.userData.mesh = truckMesh;
+      truckRoot.add(truckMesh);
       truckRoot.scale.set(1, 1, 1);
-      prepareVehicle(truckRoot);
       truckRoot.position.set(-6.5, 0, -4);
       truckRoot.rotation.y = -Math.PI * .12;
       scene.add(truckRoot);
@@ -548,12 +556,34 @@
     function prepareVehicle(root) {
       root.updateMatrixWorld(true);
       alignBottom(root);
+      root.userData.wheels = collectVehicleWheels(root);
       root.traverse(o => {
         if (!o.isMesh) return;
         o.castShadow = true;
         o.receiveShadow = true;
         o.frustumCulled = false;
       });
+    }
+
+    function collectVehicleWheels(root) {
+      const wheels = [];
+      const bounds = new THREE.Box3().setFromObject(root);
+      const size = bounds.getSize(new THREE.Vector3());
+      const bottom = bounds.min.y;
+      const seen = new Set();
+      root.traverse(o => {
+        if (!o.isMesh || seen.has(o)) return;
+        const name = (o.name || '').toLowerCase();
+        const isNamedWheel = /wheel|tire|rim/.test(name);
+        const isCylinder = /cylinder/i.test(o.geometry?.type || '');
+        const worldPosition = o.getWorldPosition(new THREE.Vector3());
+        const isLowCylinder = isCylinder && worldPosition.y <= bottom + size.y * .38;
+        if (isNamedWheel || isLowCylinder) {
+          wheels.push(o);
+          seen.add(o);
+        }
+      });
+      return wheels;
     }
 
     function cloneSoldier() {
@@ -632,6 +662,16 @@
         if (raycaster.intersectObjects(colliders, false).length) return true;
       }
       return false;
+    }
+
+    function vehicleWallCollision(position, forward, radius) {
+      const origin = new THREE.Vector3(position.x, .8, position.z);
+      const directions = [forward, forward.clone().multiplyScalar(-1)];
+      return directions.some(direction => {
+        raycaster.set(origin, direction);
+        raycaster.far = radius;
+        return raycaster.intersectObjects(colliders, false).length > 0;
+      });
     }
 
     function findOpenSpawn() {
@@ -1148,7 +1188,13 @@
       activeVehicle.rotation.y += steer * dt * 1.55 * Math.min(1, Math.abs(jeepSpeed) / 2);
       const forward = new THREE.Vector3(-Math.sin(activeVehicle.rotation.y), 0, -Math.cos(activeVehicle.rotation.y));
       const next = activeVehicle.position.clone().addScaledVector(forward, jeepSpeed * dt);
-      if (!blockedMove(activeVehicle.position, next, 1.25)) {
+      const wheels = activeVehicle.userData.mesh?.userData.wheels || activeVehicle.userData.wheels || [];
+      wheels.forEach(wheel => {
+        wheel.rotation.x += jeepSpeed * dt * 3.5;
+      });
+      const wallCheckDistance = 1.25 + Math.abs(jeepSpeed) * dt;
+      if (!blockedMove(activeVehicle.position, next, 1.25) &&
+          !vehicleWallCollision(activeVehicle.position, forward, wallCheckDistance)) {
         activeVehicle.position.copy(next);
         activeVehicle.position.y = 0;
       } else {
