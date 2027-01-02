@@ -421,6 +421,7 @@
     });
 
     let scene, camera, renderer, clock, player, cityRoot, jeepRoot, truckRoot, activeVehicle, hemiLight, sunLight;
+    let cityBounds, cityGroundMeshes = [];
     let gunHolder, viewGunModel, thirdGunHolder, gunModel, gunType = 'assault';
     let mixerList = [], enemyList = [], bloodParticles = [], tracers = [], medkits = [], placedC4 = [];
     let active = false, paused = false, gameOver = false, started = false;
@@ -480,13 +481,16 @@
       cityRoot.updateMatrixWorld(true);
       const cityBoundsBefore = new THREE.Box3().setFromObject(cityRoot);
       cityRoot.position.y -= cityBoundsBefore.min.y;
+      cityBounds = new THREE.Box3();
       cityRoot.traverse(o => {
         if (o.isMesh) {
           o.castShadow = true;
           o.receiveShadow = true;
           colliders.push(o);
+          cityGroundMeshes.push(o);
         }
       });
+      cityBounds.setFromObject(cityRoot);
       scene.add(cityRoot);
 
       const jeepMesh = assets.jeep.scene;
@@ -501,7 +505,7 @@
       scene.add(jeepRoot);
 
       const truckMesh = assets.truck.scene;
-      truckMesh.rotation.y += Math.PI / 2;
+      truckMesh.rotation.y += Math.PI;
       prepareVehicle(truckMesh);
       truckRoot = new THREE.Group();
       truckRoot.userData.mesh = truckMesh;
@@ -579,7 +583,15 @@
         const worldPosition = o.getWorldPosition(new THREE.Vector3());
         const isLowCylinder = isCylinder && worldPosition.y <= bottom + size.y * .38;
         if (isNamedWheel || isLowCylinder) {
-          wheels.push(o);
+          const center = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
+          const parent = o.parent;
+          const localCenter = parent.worldToLocal(center.clone());
+          const pivot = new THREE.Group();
+          pivot.position.copy(localCenter);
+          parent.add(pivot);
+          pivot.attach(o);
+          pivot.userData.wheel = o;
+          wheels.push(pivot);
           seen.add(o);
         }
       });
@@ -868,8 +880,8 @@
         button.addEventListener('pointerup', release);
         button.addEventListener('pointercancel', release);
       };
-      holdButton(left, held => { vehicleSteeringInput = held ? -1 : 0; });
-      holdButton(right, held => { vehicleSteeringInput = held ? 1 : 0; });
+      holdButton(left, held => { vehicleSteeringInput = held ? 1 : 0; });
+      holdButton(right, held => { vehicleSteeringInput = held ? -1 : 0; });
       holdButton(gas, held => { vehiclePedalInput = held ? 1 : 0; });
       holdButton(brake, held => { vehiclePedalInput = held ? -1 : 0; });
 
@@ -885,7 +897,7 @@
         if (steeringPointerId !== e.pointerId) return;
         const delta = (e.clientX - steeringDragStartX) / Math.max(120, wheel.clientWidth) * 180;
         vehicleSteeringVisual = THREE.MathUtils.clamp(steeringDragAngle + delta, -90, 90);
-        vehicleSteeringInput = vehicleSteeringVisual / 90;
+        vehicleSteeringInput = -vehicleSteeringVisual / 90;
       });
       const releaseWheel = e => {
         if (steeringPointerId !== e.pointerId) return;
@@ -1185,18 +1197,18 @@
         if (steeringPointerId === null) vehicleSteeringInput = THREE.MathUtils.lerp(vehicleSteeringInput, 0, Math.min(1, dt * 7));
       }
       jeepSpeed = THREE.MathUtils.lerp(jeepSpeed, throttle * 9, Math.min(1, dt * 2.8));
-      activeVehicle.rotation.y += steer * dt * 1.55 * Math.min(1, Math.abs(jeepSpeed) / 2);
+      const turnAmount = steer * dt * 1.55 * Math.min(1, Math.abs(jeepSpeed) / 2);
+      activeVehicle.rotation.y += turnAmount;
       const forward = new THREE.Vector3(-Math.sin(activeVehicle.rotation.y), 0, -Math.cos(activeVehicle.rotation.y));
       const next = activeVehicle.position.clone().addScaledVector(forward, jeepSpeed * dt);
       const wheels = activeVehicle.userData.mesh?.userData.wheels || activeVehicle.userData.wheels || [];
       wheels.forEach(wheel => {
-        wheel.rotation.x += jeepSpeed * dt * 3.5;
+        wheel.rotation.x += jeepSpeed * dt * 4;
       });
       const wallCheckDistance = 1.25 + Math.abs(jeepSpeed) * dt;
       if (!blockedMove(activeVehicle.position, next, 1.25) &&
           !vehicleWallCollision(activeVehicle.position, forward, wallCheckDistance)) {
         activeVehicle.position.copy(next);
-        activeVehicle.position.y = 0;
       } else {
         jeepSpeed *= -.15;
       }
@@ -1207,6 +1219,29 @@
         }
       });
       updateVehicleButton();
+    }
+
+    function updateVehicleGround(vehicle, dt) {
+      const margin = 1.5;
+      const minX = cityBounds.min.x + margin;
+      const maxX = cityBounds.max.x - margin;
+      const minZ = cityBounds.min.z + margin;
+      const maxZ = cityBounds.max.z - margin;
+      vehicle.position.x = THREE.MathUtils.clamp(vehicle.position.x, minX, maxX);
+      vehicle.position.z = THREE.MathUtils.clamp(vehicle.position.z, minZ, maxZ);
+
+      raycaster.set(
+        new THREE.Vector3(vehicle.position.x, 25, vehicle.position.z),
+        new THREE.Vector3(0, -1, 0)
+      );
+      raycaster.far = 50;
+      const groundHits = raycaster.intersectObjects(cityGroundMeshes, false);
+      const groundHitY = groundHits.length ? groundHits[0].point.y : 0;
+      vehicle.position.y = THREE.MathUtils.lerp(
+        vehicle.position.y,
+        groundHitY,
+        Math.min(1, dt * 8)
+      );
     }
 
     function toggleMission() {
@@ -1693,6 +1728,8 @@
       const dt = Math.min(clock.getDelta(),.05);
       const now = performance.now();
       mixerList.forEach(m => m.update(dt));
+      updateVehicleGround(jeepRoot, dt);
+      updateVehicleGround(truckRoot, dt);
       if (active && !paused) {
         updateVehicle(dt);
         if (!driving) updatePlayer(dt);
