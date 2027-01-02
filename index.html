@@ -500,7 +500,6 @@
       jeepRoot.userData.mesh = jeepMesh;
       jeepRoot.add(jeepMesh);
       jeepRoot.scale.set(.8, .8, .8);
-      jeepRoot.position.set(5.8, 0, -4);
       jeepRoot.rotation.y = Math.PI * .12;
       scene.add(jeepRoot);
 
@@ -511,7 +510,6 @@
       truckRoot.userData.mesh = truckMesh;
       truckRoot.add(truckMesh);
       truckRoot.scale.set(1, 1, 1);
-      truckRoot.position.set(-6.5, 0, -4);
       truckRoot.rotation.y = -Math.PI * .12;
       scene.add(truckRoot);
 
@@ -522,6 +520,12 @@
       scene.add(player);
       const spawn = findOpenSpawn();
       player.position.set(spawn.x, 0, spawn.z);
+      const jeepSpawn = findStreetPositionNear(spawn.x + 4.5, spawn.z - 3.5, 4);
+      const truckSpawn = findStreetPositionNear(spawn.x - 6, spawn.z - 3.5, 4);
+      jeepRoot.position.set(jeepSpawn.x, 0, jeepSpawn.z);
+      jeepRoot.position.y = groundY(jeepSpawn.x, jeepSpawn.z);
+      truckRoot.position.set(truckSpawn.x, 0, truckSpawn.z);
+      truckRoot.position.y = groundY(truckSpawn.x, truckSpawn.z);
 
       gunHolder = new THREE.Group();
       camera.add(gunHolder);
@@ -676,22 +680,65 @@
       return false;
     }
 
-    function vehicleWallCollision(position, forward, radius) {
-      const origin = new THREE.Vector3(position.x, .8, position.z);
-      const directions = [forward, forward.clone().multiplyScalar(-1)];
-      return directions.some(direction => {
-        raycaster.set(origin, direction);
+    function vehicleWallCollision(position, movementDirection, radius) {
+      const sideOffset = activeVehicle === truckRoot ? 1.1 : .65;
+      const left = new THREE.Vector3(movementDirection.z, 0, -movementDirection.x);
+      const origins = [
+        new THREE.Vector3(position.x, 1, position.z).addScaledVector(left, -sideOffset),
+        new THREE.Vector3(position.x, 1, position.z),
+        new THREE.Vector3(position.x, 1, position.z).addScaledVector(left, sideOffset)
+      ];
+      return origins.some(origin => {
+        raycaster.set(origin, movementDirection);
         raycaster.far = radius;
         return raycaster.intersectObjects(colliders, false).length > 0;
       });
     }
 
     function findOpenSpawn() {
-      const candidates = [
-        {x:0,z:0}, {x:0,z:8}, {x:8,z:0}, {x:-8,z:0}, {x:0,z:-8},
-        {x:12,z:0}, {x:-12,z:0}, {x:0,z:12}, {x:0,z:-12}
-      ];
-      return candidates.find(point => !isBlockedAt(point.x, point.z, 2.2)) || candidates[0];
+      const center = cityBounds.getCenter(new THREE.Vector3());
+      const candidates = [];
+      const step = Math.min(6, Math.max(2, Math.min(cityBounds.getSize(new THREE.Vector3()).x, cityBounds.getSize(new THREE.Vector3()).z) / 12));
+      const size = cityBounds.getSize(new THREE.Vector3());
+      for (let z = center.z - size.z * .35; z <= center.z + size.z * .35; z += step) {
+        for (let x = center.x - size.x * .35; x <= center.x + size.x * .35; x += step) {
+          candidates.push({x,z});
+        }
+      }
+      candidates.sort((a,b) => {
+        const da = Math.hypot(a.x - center.x, a.z - center.z);
+        const db = Math.hypot(b.x - center.x, b.z - center.z);
+        return da - db;
+      });
+      return candidates.find(point => isStreetPosition(point.x, point.z, 2.2)) ||
+        {x: center.x, z: center.z};
+    }
+
+    function isStreetPosition(x, z, radius) {
+      const margin = 1.5;
+      if (x < cityBounds.min.x + margin || x > cityBounds.max.x - margin ||
+          z < cityBounds.min.z + margin || z > cityBounds.max.z - margin) return false;
+      if (isBlockedAt(x, z, radius)) return false;
+
+      raycaster.set(new THREE.Vector3(x, 2, z), new THREE.Vector3(0, -1, 0));
+      raycaster.far = 8;
+      const groundHits = raycaster.intersectObjects(colliders, false);
+      if (!groundHits.length || groundHits[0].point.y > 1.2) return false;
+
+      raycaster.set(new THREE.Vector3(x, 2, z), new THREE.Vector3(0, 1, 0));
+      raycaster.far = Math.max(1, cityBounds.max.y - 2);
+      return raycaster.intersectObjects(colliders, false).length === 0;
+    }
+
+    function findStreetPositionNear(x, z, radius) {
+      if (isStreetPosition(x, z, radius)) return {x,z};
+      for (let attempt = 0; attempt < 32; attempt++) {
+        const angle = Math.random() * Math.PI * 2;
+        const distance = Math.random() * radius;
+        const candidate = {x:x + Math.cos(angle) * distance, z:z + Math.sin(angle) * distance};
+        if (isStreetPosition(candidate.x, candidate.z, radius)) return candidate;
+      }
+      return findOpenSpawn();
     }
 
     function isBlockedAt(x, z, radius) {
@@ -1137,9 +1184,9 @@
         jeepSpeed = 0;
         vehiclePedalInput = 0;
         vehicleSteeringInput = 0;
-        player.position.copy(activeVehicle.position);
-        player.position.x += Math.cos(activeVehicle.rotation.y) * 1.8;
-        player.position.z -= Math.sin(activeVehicle.rotation.y) * 1.8;
+        const forward = new THREE.Vector3(-Math.sin(activeVehicle.rotation.y), 0, -Math.cos(activeVehicle.rotation.y));
+        const left = new THREE.Vector3(forward.z, 0, -forward.x);
+        player.position.copy(activeVehicle.position).addScaledVector(left, 2.5);
         player.position.y = 0;
         player.visible = true;
         document.body.classList.remove('driving');
@@ -1153,7 +1200,7 @@
         const distance = player.position.distanceTo(vehicle.position);
         return !best || distance < best.distance ? {vehicle, distance} : best;
       }, null);
-      if (!nearest || nearest.distance > 5) return;
+      if (!nearest || nearest.distance > 4.5) return;
       activeVehicle = nearest.vehicle;
       driving = true;
       jeepSpeed = 0;
@@ -1169,7 +1216,7 @@
     }
 
     function updateVehicleButton() {
-      const nearby = [jeepRoot, truckRoot].some(vehicle => player.position.distanceTo(vehicle.position) <= 5);
+      const nearby = [jeepRoot, truckRoot].some(vehicle => player.position.distanceTo(vehicle.position) <= 4.5);
       ['driveBtn', 'touchDriveBtn'].forEach(id => {
         $(id).hidden = !(nearby || driving);
         $(id).textContent = driving ? 'EXIT (E)' : 'DRIVE (E)';
@@ -1205,9 +1252,10 @@
       wheels.forEach(wheel => {
         wheel.rotation.x += jeepSpeed * dt * 4;
       });
-      const wallCheckDistance = 1.25 + Math.abs(jeepSpeed) * dt;
+      const movementDirection = forward.clone().multiplyScalar(Math.sign(jeepSpeed) || 1);
+      const wallCheckDistance = activeVehicle === truckRoot ? 4.8 : 3.2;
       if (!blockedMove(activeVehicle.position, next, 1.25) &&
-          !vehicleWallCollision(activeVehicle.position, forward, wallCheckDistance)) {
+          !vehicleWallCollision(activeVehicle.position, movementDirection, wallCheckDistance)) {
         activeVehicle.position.copy(next);
       } else {
         jeepSpeed *= -.15;
@@ -1231,12 +1279,12 @@
       vehicle.position.z = THREE.MathUtils.clamp(vehicle.position.z, minZ, maxZ);
 
       raycaster.set(
-        new THREE.Vector3(vehicle.position.x, 25, vehicle.position.z),
+        new THREE.Vector3(vehicle.position.x, 2, vehicle.position.z),
         new THREE.Vector3(0, -1, 0)
       );
-      raycaster.far = 50;
+      raycaster.far = 8;
       const groundHits = raycaster.intersectObjects(cityGroundMeshes, false);
-      const groundHitY = groundHits.length ? groundHits[0].point.y : 0;
+      const groundHitY = groundHits.length ? Math.min(groundHits[0].point.y, 1.2) : 0;
       vehicle.position.y = THREE.MathUtils.lerp(
         vehicle.position.y,
         groundHitY,
@@ -1530,17 +1578,8 @@
 
     function spawnEnemies() {
       while (enemySpawnQueue > 0) {
-        let point = null;
-        for (let attempt = 0; attempt < 40 && !point; attempt++) {
-          const angle = Math.random() * Math.PI * 2;
-          const distance = 12 + Math.random() * 18;
-          const candidate = {
-            x: player.position.x + Math.sin(angle) * distance,
-            z: player.position.z + Math.cos(angle) * distance
-          };
-          if (!isBlockedAt(candidate.x, candidate.z, 1.35)) point = candidate;
-        }
-        if (!point) point = findOpenSpawn();
+        const point = findEnemySpawnPoint();
+        if (!point) break;
         const model = cloneSoldier();
         model.scale.multiplyScalar(.96);
         model.rotation.set(0, Math.atan2(point.x - player.position.x, point.z - player.position.z) + Math.PI, 0);
@@ -1550,6 +1589,33 @@
         enemyList.push({model,health:100,attackTimer:1.2,dead:false});
         enemySpawnQueue--;
       }
+    }
+
+    function findEnemySpawnPoint() {
+      for (let attempt = 0; attempt < 80; attempt++) {
+        const angle = Math.random() * Math.PI * 2;
+        const distance = 12 + Math.random() * 23;
+        const candidate = {
+          x: player.position.x + Math.sin(angle) * distance,
+          z: player.position.z + Math.cos(angle) * distance
+        };
+        if (isStreetPosition(candidate.x, candidate.z, 1.35)) return candidate;
+      }
+
+      const step = 3;
+      let fallback = null;
+      let fallbackDistance = -1;
+      for (let z = cityBounds.min.z + 2; z <= cityBounds.max.z - 2; z += step) {
+        for (let x = cityBounds.min.x + 2; x <= cityBounds.max.x - 2; x += step) {
+          const distance = Math.hypot(x - player.position.x, z - player.position.z);
+          if (distance < 12 || distance > 35 || !isStreetPosition(x, z, 1.35)) continue;
+          if (distance > fallbackDistance) {
+            fallback = {x,z};
+            fallbackDistance = distance;
+          }
+        }
+      }
+      return fallback;
     }
 
     function spawnWave() {
